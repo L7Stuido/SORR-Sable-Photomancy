@@ -108,6 +108,8 @@ Build:
 ./gradlew.bat build
 ```
 
+The current release artifacts are also kept under `dist/` for convenience.
+
 Generate Javadocs:
 
 ```powershell

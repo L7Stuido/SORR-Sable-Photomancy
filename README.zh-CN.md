@@ -37,6 +37,8 @@ Synaxis 仅作为运行时兼容依赖，源码和发布 JAR 不包含 Synaxis �
 
 发布 JAR 位于 `build/libs/`。
 
+当前版本的可下载构建产物也放在 `dist/` 目录中。
+
 ## 许可证
 
 源码使用 [MIT License](LICENSE.md)。第三方模组和本地兼容 JAR 遵循其各自许可证。
