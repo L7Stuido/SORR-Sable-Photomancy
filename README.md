@@ -26,7 +26,7 @@ The public API is still evolving and does not promise long-term binary stability
 - Synaxis weld-door compatibility:
   - Adds a Door Mode to limited hinge and slider welds.
   - Right-click the welded B body, or power the configured control position with redstone, to travel between the two limits.
-  - Keeps B locked to the selected endpoint and clears velocity after each physics substep, including while A is moved by a tool gun.
+  - Keeps B locked to the selected endpoint, with physics-step velocity matching while A is moved by a tool gun.
   - Supports Linear, preset Bezier, and editable Custom Bezier motion curves.
 
 ## Versions And Dependencies
@@ -52,7 +52,7 @@ Compatibility mappers and events are only registered when the corresponding opti
 
 Install Synaxis and create a hinge or slider weld with limits enabled. In the Synaxis weld panel, enable Door Mode and choose a motion curve. Custom Bezier exposes editable P1/P2 control points in the same panel. The selected curve is stored with the weld.
 
-When the weld is active, right-clicking the welded B body toggles between its lower and upper limit. A redstone signal at the B selection/control position performs the same toggle automatically. The body is continuously constrained to the current endpoint, so gravity, acceleration, and large tool-gun movements cannot leave it drifting away from the limit.
+When the weld is active, right-clicking the welded B body toggles between its lower and upper limit. A redstone signal at the B selection/control position performs the same toggle automatically. The endpoint is server-authoritative and B's physics velocity is matched to A during each physics step, so gravity, acceleration, and large tool-gun movements do not leave it drifting away from the limit.
 
 ## Usage
 

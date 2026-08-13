@@ -33,6 +33,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Bridges Synaxis weld limits to a simple server-authoritative door control. */
 public final class WeldDoorService {
     private static final int TRAVEL_TICKS = 20;
+    // Rates are intentionally below a one-step velocity correction. This keeps
+    // the correction stable at Synaxis' low physics rates while holding B tightly.
+    private static final double LINEAR_DAMPING = 18.0D;
+    private static final double ANGULAR_DAMPING = 18.0D;
     private static final Map<UUID, Boolean> PENDING_MODE = new HashMap<>();
     private static final Map<UUID, PendingSettings> PENDING_SETTINGS = new HashMap<>();
     private static final Map<UUID, DoorMotion> ACTIVE_MOTIONS = new ConcurrentHashMap<>();
@@ -53,12 +57,6 @@ public final class WeldDoorService {
         SynaxisPhysics.substepEvents().register(
                 SableSchematicApi.id("weld_door_lock"),
                 PhysicsSubstepPhase.AFTER_CONTROLS,
-                Integer.MAX_VALUE,
-                WeldDoorService::onPhysicsSubstep
-        );
-        SynaxisPhysics.substepEvents().register(
-                SableSchematicApi.id("weld_door_lock_final"),
-                PhysicsSubstepPhase.AFTER_STEP,
                 Integer.MAX_VALUE,
                 WeldDoorService::onPhysicsSubstep
         );
@@ -193,15 +191,19 @@ public final class WeldDoorService {
             if (powered != entry.powered()) {
                 data.put(entry.withState(powered, powered));
                 startMotion(level, definition, entry, powered);
-            } else if (!ACTIVE_MOTIONS.containsKey(entry.weldId())) {
-                ACTIVE_MOTIONS.put(entry.weldId(), DoorMotion.locked(definition, entry.open()));
+            } else {
+                final DoorMotion motion = ACTIVE_MOTIONS.computeIfAbsent(
+                        entry.weldId(), ignored -> DoorMotion.locked(definition, entry.open())
+                );
+                if (!motion.moving()) {
+                    moveToEndpoint(level, definition, entry.open());
+                }
             }
         }
     }
 
     private static void onPhysicsSubstep(final PhysicsSubstepContext context) {
-        if ((context.phase() != PhysicsSubstepPhase.AFTER_CONTROLS
-                && context.phase() != PhysicsSubstepPhase.AFTER_STEP) || ACTIVE_MOTIONS.isEmpty()) {
+        if (context.phase() != PhysicsSubstepPhase.AFTER_CONTROLS || ACTIVE_MOTIONS.isEmpty()) {
             return;
         }
 
@@ -214,19 +216,37 @@ public final class WeldDoorService {
             if (bodyA == null || bodyB == null || bodyA.isEmpty() || bodyB.isEmpty()) {
                 continue;
             }
-            final var pose = context.pose(motion.bodyB()).orElse(null);
-            if (pose == null) {
-                continue;
-            }
-            final DoorMotion active;
-            if (context.phase() == PhysicsSubstepPhase.AFTER_CONTROLS) {
-                active = motion.advance(context.timeStep());
-                ACTIVE_MOTIONS.replace(motion.definition().weldId(), motion, active);
+            final DoorMotion active = motion.advance(context.timeStep());
+            ACTIVE_MOTIONS.replace(motion.definition().weldId(), motion, active);
+            if (active.moving()) {
+                final var pose = context.pose(motion.bodyB()).orElse(null);
+                if (pose != null) {
+                    applyTargetPose(pose, motion.definition(), bodyA, bodyB, active.currentProgress());
+                }
             } else {
-                active = motion;
+                dampBody(context, motion.definition(), bodyA, bodyB, active.currentProgress());
             }
-            applyTargetPose(pose, motion.definition(), bodyA, bodyB, active.currentProgress());
         }
+    }
+
+    private static void dampBody(final PhysicsSubstepContext context,
+                                 final WeldConstraintDefinition definition,
+                                 final PhysicsBodyView bodyA,
+                                 final PhysicsBodyView bodyB,
+                                 final double progress) {
+        if (!context.canApplyForces() || bodyB.mass() <= 1.0E-9D) {
+            return;
+        }
+        final TargetPose target = poseFor(definition, bodyA, bodyB, progress);
+        final Vector3d targetVelocity = new Vector3d(bodyA.omega())
+                .cross(new Vector3d(target.position()).sub(bodyA.positionWorld()))
+                .add(bodyA.velocity());
+        final Vector3d linearForce = targetVelocity.sub(bodyB.velocity())
+                .mul(bodyB.mass() * LINEAR_DAMPING);
+        context.forces(bodyB.bodyId()).ifPresent(force -> force.applyWorldForce(linearForce));
+        final Vector3d angularTorque = new Vector3d(bodyA.omega()).sub(bodyB.omega())
+                .mul(bodyB.mass() * ANGULAR_DAMPING);
+        context.forces(bodyB.bodyId()).ifPresent(force -> force.applyWorldTorque(angularTorque));
     }
 
     private static void applyTargetPose(final com.verr1.synaxis.foundation.physics.PhysicsPoseSink pose,
@@ -384,6 +404,10 @@ public final class WeldDoorService {
             final double time = this.elapsed / TRAVEL_TICKS;
             final double eased = this.curve.apply(time, this.curveX1, this.curveY1, this.curveX2, this.curveY2);
             return this.start + (this.end - this.start) * eased;
+        }
+
+        private boolean moving() {
+            return this.start != this.end && this.elapsed < TRAVEL_TICKS;
         }
     }
 
